@@ -8,7 +8,7 @@ param([string]$AppDir = "$PSScriptRoot\..")   # the installed app: its config, k
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-foreach ($module in 'Config', 'Schedule', 'Remote', 'Crypto', 'KeyPrompt', 'Image', 'Wallpaper', 'Update', 'UpdatePrompt') {
+foreach ($module in 'Config', 'Schedule', 'Remote', 'Crypto', 'KeyPrompt', 'Image', 'Wallpaper', 'Calendar', 'Update', 'UpdatePrompt') {
     Import-Module "$PSScriptRoot/Modules/$module.psm1"
 }
 
@@ -167,15 +167,22 @@ $config = $null
 try {
     $config = Update-Config
     Send-Installation $config
-    # Today's image replaces the last one. If it cannot be downloaded, the last one stays.
+    # The places to show the wallpaper, and whether to draw the Hebrew date, as chosen in
+    # the installer.
+    $settings = Get-Content -LiteralPath $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $targets = $settings.targets
+    $dateLabel = if ($settings.hebrewDate -eq $true) { Get-HebrewDateText (Get-Date) } else { $null }
+
+    # Today's image replaces the last one. If it cannot be downloaded, the last clean one
+    # stays and is redrawn below, so even then the date on it is today's, not a stale one
+    # baked into yesterday's wallpaper.
     $wallpaper = Join-Path $ImagesDir 'wallpaper.png'
+    $baseImage = Join-Path $ImagesDir 'base-image.png'
     try { $image = Get-RemoteImage (Get-RawUrl $config (Get-ImagePath $config)) }
     catch { Write-Log "Today's image was not found: $_"; $image = $null }
-    if ($null -ne $image) { Export-WallpaperImage $image $wallpaper }
-    elseif (-not (Test-Path -LiteralPath $wallpaper)) { throw 'No image could be downloaded, and there is no earlier one.' }
-
-    # Where to show the wallpaper, as chosen in the installer.
-    $targets = (Get-Content -LiteralPath $SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json).targets
+    if ($null -ne $image) { [IO.File]::WriteAllBytes($baseImage, $image) }
+    elseif (-not (Test-Path -LiteralPath $baseImage)) { throw 'No image could be downloaded, and there is no earlier one.' }
+    Export-WallpaperImage ([IO.File]::ReadAllBytes($baseImage)) $wallpaper $dateLabel
     if ($targets.desktop) {
         # A copy with a new name each time: for a path it already shows, Windows can keep
         # the old picture on the desktop although the file changed.
